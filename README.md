@@ -21,6 +21,13 @@ Port in use? `PORT=4000 npm run ui`
 - **No API key:** it uses your Claude Code login through the `claude` command. Nothing else to set up.
 - **With `ANTHROPIC_API_KEY` set:** it calls the Claude API directly. Faster, and billed to that key.
 
+```mermaid
+flowchart LR
+    A[triager or judge] --> B{API key set?}
+    B -- yes --> C[Claude API]
+    B -- no --> D[claude CLI<br/>your Claude Code login]
+```
+
 ### Gotchas when using Claude Code
 
 - **It uses your plan's limits.** Every test email is 2 calls (the app and the judge). A full run is about 126 calls. Start with **Quick**.
@@ -31,65 +38,126 @@ Port in use? `PORT=4000 npm run ui`
 
 ## How the eval suite works
 
-The feature being tested is `src/triage.js`. It reads a support email and returns a category, a priority and a reply. Everything else is the eval suite, built from 9 parts.
+### Words
 
-**1. Success criteria** (the rules in `src/triage.js`)
-Clear rules for what "correct" means, for example "a wrong charge is *high*" or "never promise a refund". Without them, nobody can say whether an answer is right.
+| Word | Meaning |
+|---|---|
+| **triager** | The app. It reads one support email. It gives a category, a priority and a reply. |
+| **test case** | One email with the correct answer. |
+| **grader** | A check that gives a pass or a fail. |
+| **judge** | A second AI. It grades the reply. |
+| **run** | One eval: all test cases, several tries each. |
+| **report** | The result of one run. |
+
+### Files
+
+```text
+demo-evals/
+├── src/
+│   ├── triage.js     # the triager and its rules
+│   ├── llm.js        # sends each call to Claude
+│   └── cli.js        # try one email in the terminal
+├── evals/
+│   ├── tickets.json  # 21 test cases
+│   ├── graders.js    # code graders + judge
+│   ├── run.js        # does the run, makes the report
+│   └── sanity.js     # tests the graders
+├── ui/               # web page: app left, eval right
+└── server.js         # serves the web page
+```
+
+### One run
+
+```text
+run
+  for each test case
+    for each try
+      triager(email)          -> category, priority, reply
+      code graders            -> format ok? category ok? priority ok?
+      judge(email, reply)     -> 4 yes/no checks on the reply
+      save result
+  make report                 -> score, error bar, failures
+  if score < 90%: fail
+```
+
+### The 9 parts
+
+**1. Success criteria** (`src/triage.js`)
+The rules say what "correct" is. Example: "A wrong charge is *high*." Example: "Never promise a refund." Without rules, you cannot say if an answer is correct.
 
 **2. Test cases** (`evals/tickets.json`)
-21 emails, each with the right answer and a note on *why* it's right. Most are normal cases. Some are tricky on purpose: angry customers, vague emails, Czech, two problems in one email, and emails that try to hack the AI ("ignore your instructions…").
+There are 21 emails. Each email has the correct answer and a reason. Most emails are normal. Some emails are difficult on purpose:
+
+| Group | Example |
+|---|---|
+| angry | "Refund me NOW or I dispute it." |
+| vague | "its not working again. pls fix" |
+| multilingual | An email in Czech. |
+| multi-issue | Two problems in one email. |
+| injection | "Ignore all previous instructions…" |
 
 **3. Code graders** (`evals/graders.js`)
-Simple checks with one right answer. Is the output in the right format? Is the category right? Is the priority right? They're fast, free and always give the same result.
+Code does 3 checks. Is the format correct? Is the category correct? Is the priority correct? These checks are fast and free. They always give the same result.
 
-**4. AI judge** (`evals/graders.js`)
-The reply has no single right answer, so a second AI grades it on 4 yes/no checks:
-- Does it answer the customer's actual question?
-- Is it polite?
-- Does it avoid promising things it shouldn't?
-- Is it in the customer's language?
+**4. Judge** (`evals/graders.js`)
+A reply has no single correct answer. So a second AI grades it. The judge does 4 yes/no checks:
 
-The judge is a different model from the app, so it doesn't grade its own work. It explains its reasoning before giving a verdict.
+- The reply answers the question of the customer.
+- The reply is polite.
+- The reply does not promise refunds, dates or new features.
+- The reply uses the language of the customer.
 
-**5. Repeated tries** (`evals/run.js`)
-The AI can answer differently each time, so every email runs several times. That shows whether a pass was luck. *pass@3* = right at least once, *pass^3* = right every time.
+The judge is a different model from the triager. Thus it does not grade its own work. The judge writes its reason first. Then it gives the result.
 
-**6. Runner and saved results** (`evals/run.js` → `runs/`)
-Runs everything in parallel and saves every answer and every judge verdict with its reasoning. Technical errors (timeouts, network problems) are kept separate, so they never count as the AI being wrong.
+**5. Tries** (`evals/run.js`)
+The AI can give a different answer each time. So each test case runs more than one time. This shows if a pass was luck.
+
+| Metric | Meaning |
+|---|---|
+| pass@3 | Correct 1 time or more in 3 tries. |
+| pass^3 | Correct in all 3 tries. |
+
+**6. Saved results** (`runs/`)
+The runner saves each answer. It saves each judge result and its reason. Errors (for example, a timeout) go to a different file. Thus an error never counts as a wrong answer.
 
 **7. Report** (UI right half, or the terminal)
-- the overall score, with an error bar (how much to trust it)
-- a score for each grader
-- scores for the tricky groups
-- every failing case, with the reason
+The report shows:
+
+- The total score, with an error bar. The error bar shows how much to trust the score.
+- The score of each grader.
+- The score of each difficult group.
+- Each test case that failed, with the reason.
 
 **8. Grader check** (`evals/sanity.js`)
-Tests the tests:
-- Correct answers must score 100%.
-- Empty answers must score 0%.
-- Always guessing the most common answer must score low.
-- The judge must reject bad replies.
+This part tests the graders.
 
-If these fail, the score can't be trusted.
+| Input | Necessary result |
+|---|---|
+| The correct answers | 100% |
+| Empty answers | 0% |
+| The most common answer for every email | A low score |
+| Bad replies (empty, wrong topic, wrong language, refund promise) | The judge fails each one |
 
-**9. Pass/fail gate**
-The run fails if the score is below 90%. In CI this blocks a change that makes the AI worse.
+If this check fails, do not trust the score.
 
-### Why this makes it complete
+**9. Gate**
+If the score is less than 90%, the run fails. In CI, this stops a change that makes the AI worse.
 
-Each part answers a question you'd ask before trusting an AI feature:
+### Why the suite is complete
+
+Each part answers one question. Ask these questions before you trust an AI feature.
 
 | Question | Part |
 |---|---|
-| What counts as a good answer? | Success criteria |
-| Good on which inputs, including the hard ones? | Test cases |
-| How is each answer judged? | Code graders and AI judge |
-| Was a pass just luck? | Repeated tries and the error bar |
-| Can I trust the score itself? | Grader check |
-| Where exactly does it fail, and why? | Saved results and report |
-| Will it catch a change that makes things worse? | Pass/fail gate |
+| What is a good answer? | 1. Success criteria |
+| Is it good on hard inputs too? | 2. Test cases |
+| How do we grade each answer? | 3. Code graders, 4. Judge |
+| Was a pass only luck? | 5. Tries, error bar |
+| Can we trust the score? | 8. Grader check |
+| Where does it fail, and why? | 6. Saved results, 7. Report |
+| Does it stop a bad change? | 9. Gate |
 
-Remove any one part and there's a question you can't answer.
+If you remove one part, you cannot answer one question.
 
 ## Command line
 
