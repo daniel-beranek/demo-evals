@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Evals Demo</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main class="split">
+    <!-- ============================== LEFT: the app -->
+    <section class="pane" aria-labelledby="app-title">
+      <header class="pane-head">
+        <h1 id="app-title">The app</h1>
+        <p class="hint">A support-ticket triager. Paste an email and get a category, a priority and a reply.</p>
+      </header>
+
+      <form id="triage-form" class="card">
+        <label for="example">Load an example</label>
+        <select id="example">
+          <option value="">Write your own…</option>
+        </select>
+
+        <label for="email">Customer email</label>
+        <textarea id="email" rows="7" required placeholder="Hi, I was charged twice this month…"></textarea>
+
+        <div class="row">
+          <label for="app-model" class="inline">Model</label>
+          <select id="app-model"></select>
+          <button type="submit" class="primary" id="triage-btn">Triage</button>
+        </div>
+      </form>
+
+      <output id="triage-result" class="card result" for="email" hidden>
+        <div class="badges">
+          <span class="field">Category <strong id="out-category" class="badge"></strong></span>
+          <span class="field">Priority <strong id="out-priority" class="badge"></strong></span>
+        </div>
+        <p id="out-expected" class="expected" hidden></p>
+        <h2 class="label">Reply</h2>
+        <p id="out-reply" class="reply"></p>
+        <p id="out-meta" class="meta"></p>
+      </output>
+
+      <p id="triage-error" class="error" role="alert" hidden></p>
+    </section>
+
+    <!-- ============================== RIGHT: the eval report -->
+    <section class="pane" aria-labelledby="eval-title">
+      <header class="pane-head">
+        <h1 id="eval-title">The eval</h1>
+        <p class="hint">Runs the app on every test email, scores the answers and shows what failed.</p>
+      </header>
+
+      <form class="card toolbar" id="eval-form">
+        <div class="row" id="report-row" hidden>
+          <label for="run-select" class="inline">Report</label>
+          <select id="run-select"></select>
+        </div>
+
+        <div class="row">
+          <label for="eval-model" class="inline">App model</label>
+          <select id="eval-model" name="model"></select>
+          <label for="judge-model" class="inline">Judge</label>
+          <select id="judge-model" name="judge"></select>
+        </div>
+        <p class="warning" id="judge-hint" hidden>The judge is the same model as the app, so it would grade its own answers. Pick a different judge.</p>
+
+        <div class="row">
+          <label for="eval-mode" class="inline">Size</label>
+          <select id="eval-mode">
+            <option value="quick">Quick (5 emails × 1)</option>
+            <option value="full">Full (all emails × 3)</option>
+            <option value="custom">Custom</option>
+          </select>
+          <button type="submit" class="primary" id="run-btn">Run eval</button>
+        </div>
+
+        <details class="options">
+          <summary>More options</summary>
+          <div class="grid">
+            <label for="opt-reps">Tries per email</label>
+            <input id="opt-reps" name="reps" type="number" min="1" max="10" value="1">
+
+            <label for="opt-limit">Emails</label>
+            <input id="opt-limit" name="limit" type="number" min="1" value="5">
+
+            <label for="opt-only">Only one email</label>
+            <select id="opt-only" name="only"><option value="">All (use Emails)</option></select>
+
+            <label for="opt-threshold">Pass threshold %</label>
+            <input id="opt-threshold" name="threshold" type="number" min="0" max="100" value="90">
+
+            <label for="opt-concurrency">Parallel calls</label>
+            <input id="opt-concurrency" name="concurrency" type="number" min="1" max="8" value="4">
+
+            <label for="opt-variant">Save as</label>
+            <input id="opt-variant" name="variant" type="text" placeholder="auto (from model and size)" pattern="[\w.\-]{1,60}">
+          </div>
+        </details>
+
+        <div class="row check-row">
+          <button type="button" id="check-btn">Check graders</button>
+          <label class="inline check"><input type="checkbox" id="check-judge"> include the AI judge (6 calls)</label>
+        </div>
+
+        <details id="log-box" hidden>
+          <summary id="log-summary">Run log</summary>
+          <pre id="log" tabindex="0"></pre>
+        </details>
+      </form>
+
+      <div id="report-empty" class="card empty">
+        <p>No eval runs yet. Choose a model and press <strong>Run eval</strong>.</p>
+      </div>
+
+      <div id="report" hidden>
+        <div class="card score">
+          <div>
+            <div id="score-big" class="big"></div>
+            <div id="score-ci" class="meta"></div>
+          </div>
+          <div id="gate" class="gate"></div>
+        </div>
+
+        <div class="card">
+          <h2 class="label">Scores by grader</h2>
+          <div id="metrics" class="bars"></div>
+        </div>
+
+        <div class="card stats" id="stats"></div>
+
+        <div class="card">
+          <h2 class="label">By slice</h2>
+          <div id="slices" class="bars"></div>
+        </div>
+
+        <section class="card" aria-labelledby="cases-title">
+          <div class="row spread">
+            <h2 class="label" id="cases-title">Test cases</h2>
+            <label class="inline check"><input type="checkbox" id="only-failing"> Only failing</label>
+          </div>
+          <div id="cases" class="cases"></div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <template id="case-template">
+    <details class="case">
+      <summary>
+        <span class="dot"></span>
+        <span class="case-id"></span>
+        <span class="tags"></span>
+        <span class="case-score"></span>
+      </summary>
+      <div class="case-body">
+        <h3 class="label">Email</h3>
+        <p class="email"></p>
+        <p class="expected"></p>
+        <div class="trials"></div>
+        <div><button type="button" class="rerun">Re-run this email</button></div>
+      </div>
+    </details>
+  </template>
+</body>
+</html>

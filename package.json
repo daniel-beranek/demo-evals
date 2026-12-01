@@ -1,0 +1,20 @@
+{
+  "name": "evals-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "LLM evals demo: a support-ticket triager and its eval suite, the Claude docs way",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "ui": "node server.js",
+    "triage": "node src/cli.js",
+    "eval": "node evals/run.js",
+    "eval:quick": "node evals/run.js --limit 5 --reps 1",
+    "eval:check": "node evals/sanity.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0"
+  }
+}
